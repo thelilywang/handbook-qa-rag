@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handbook Q&amp;A</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg: light-dark(#fff, #15181c); --panel: light-dark(#f4f6f8, #1f2429);
+    --text: light-dark(#1a1f24, #e8ebee); --muted: light-dark(#59636e, #a3adb7);
+    --line: light-dark(#d5dae0, #39414a); --accent: light-dark(#0b5cad, #7db8f5);
+    --on-accent: light-dark(#fff, #10202f); --warn: light-dark(#8a4b00, #f0b56a); }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 16px 80px; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 16px; margin: 28px 0 8px; }
+  p { margin: 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  form { display: flex; gap: 8px; margin: 28px 0 12px; }
+  input { flex: 1; min-width: 0; }
+  input, button { font: inherit; color: inherit; border: 1px solid var(--line);
+    border-radius: 6px; padding: 10px 12px; background: var(--bg); }
+  button { cursor: pointer; }
+  form button { background: var(--accent); border-color: var(--accent);
+    color: var(--on-accent); font-weight: 600; }
+  button:disabled { opacity: .6; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #examples { display: flex; flex-wrap: wrap; gap: 8px; }
+  #examples button { font-size: 14px; padding: 6px 10px; text-align: left; }
+  #result { margin-top: 36px; }
+  #answer { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 17px; }
+  #answer a { color: var(--accent); text-decoration: none; }
+  .notice { color: var(--warn); }
+  details { background: var(--panel); border-radius: 6px; margin-bottom: 8px; }
+  summary { padding: 10px 14px; cursor: pointer; }
+  .passage { padding: 0 14px 14px; font-size: 15px; white-space: pre-wrap;
+    overflow-wrap: anywhere; }
+  .passage a { color: var(--accent); }
+  #meta { margin-top: 20px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Handbook Q&amp;A</h1>
+  <p class="muted">Answers come only from 33 public pages of the U.S. GSA TTS Handbook.</p>
+  <form id="form">
+    <input id="question" maxlength="500" aria-label="Your question"
+      placeholder="Ask about leave, travel, equipment, security…" autofocus>
+    <button id="send">Ask</button>
+  </form>
+  <div id="examples"></div>
+  <section id="result" aria-live="polite" hidden>
+    <p id="notice" class="notice"></p>
+    <p id="answer"></p>
+    <h2 id="sources-title"></h2>
+    <div id="sources"></div>
+    <p id="meta" class="muted"></p>
+  </section>
+</main>
+<script>
+const EXAMPLES = [
+  "How many hours of annual leave can I carry over to next year?",
+  "I clicked a link in a phishing email. What should I do?",
+  "Can I bring my dog to the office?",
+];
+const $ = (id) => document.getElementById(id);
+
+// Everything from the server goes in as text, never as HTML.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+// Shows _emphasis_ from the markdown documents as plain words. Leaves names like a_b alone.
+const plain = (text) => text.replace(/(?<!\w)_(?=\S)([^_\n]+)(?<=\S)_(?!\w)/g, "$1");
+
+function showAnswer(text, numbers) {
+  const parts = plain(text).split(/(\[\d+(?:\s*,\s*\d+)*\])/).flatMap((part) => {
+    if (!/^\[\d/.test(part)) return [part];
+    return part.match(/\d+/g).map((n) => {
+      if (!numbers.has(+n)) return `[${n}]`;
+      const link = el("a", { href: `#source-${n}`, textContent: `[${n}]` });
+      link.onclick = () => { $(`source-${n}`).open = true; };
+      return link;
+    });
+  });
+  $("answer").replaceChildren(...parts);
+}
+
+function show(data) {
+  $("result").hidden = false;
+  $("notice").textContent = data.error || data.notice || "";
+  const sources = data.sources || [];
+  showAnswer(data.answer || "", new Set(sources.map((s) => s.number)));
+  $("sources-title").textContent = !sources.length ? ""
+    : data.status === "answered" ? "Sources" : "Closest passages, not checked as an answer";
+  $("sources").replaceChildren(...sources.map((s) => {
+    const link = el("a", { href: s.url, target: "_blank", rel: "noopener",
+      textContent: "Open the original page" });
+    const label = s.section === s.title ? s.title : `${s.title} > ${s.section}`;
+    return el("details", { id: `source-${s.number}`, open: data.status !== "answered" },
+      el("summary", { textContent: `[${s.number}] ${label}` }),
+      el("div", { className: "passage" }, plain(s.text), "\n\n", link));
+  }));
+  const steps = Object.entries(data.timings_ms || {}).map(([k, v]) => `${k} ${Math.round(v)} ms`);
+  $("meta").textContent = [...steps, data.search_mode && `${data.search_mode} search`, data.model]
+    .filter(Boolean).join(" · ");
+}
+
+async function ask(question) {
+  $("question").value = question;
+  $("send").disabled = true;
+  show({ answer: "Searching the handbook…" });
+  try {
+    const response = await fetch("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    show(await response.json());
+  } catch {
+    show({ error: "The server could not be reached. Please try again." });
+  } finally {
+    $("send").disabled = false;
+  }
+}
+
+$("form").onsubmit = (event) => { event.preventDefault(); ask($("question").value); };
+$("examples").append(...EXAMPLES.map((q) =>
+  el("button", { type: "button", textContent: q, onclick: () => ask(q) })));
+</script>
+</body>
+</html>

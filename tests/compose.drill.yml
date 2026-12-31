@@ -1,0 +1,20 @@
+# Failure drills: the real app and database, with the fake Gemini in tests/fake_gemini.py.
+#   docker compose -f docker-compose.yml -f tests/compose.drill.yml up --build
+#   curl -X POST localhost:9000/mode/slow      (or rate_limited, down, down_once, bad_key,
+#                                                    bad_citation, ok)
+services:
+  app:
+    environment:
+      GEMINI_API_KEY: not-a-real-key
+      GOOGLE_GEMINI_BASE_URL: http://fake-gemini:9000
+      # Fake question vectors match nothing, so the evidence check has to be off here.
+      MIN_SIMILARITY: "-1"
+    depends_on:
+      fake-gemini:
+        condition: service_started
+
+  fake-gemini:
+    build: .
+    command: ["uvicorn", "tests.fake_gemini:app", "--host", "0.0.0.0", "--port", "9000"]
+    ports:
+      - "9000:9000"
